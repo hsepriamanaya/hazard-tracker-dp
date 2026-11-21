@@ -8,8 +8,6 @@
   
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels@2.0.0"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js"></script>
   <script src="https://thunkable.github.io/webviewer-extension/thunkableWebviewerExtension.js" type="text/javascript"></script>
   
   <style>
@@ -730,7 +728,9 @@
   }
 
   function applyDashboardFilters() {
-    const selectedPics = getSelectedCbValues('db-f-pic-dropdown');
+    // Dashboard hanya dihitung saat sedang dibuka; showPage('dashboard') memanggil fungsi ini lagi ketika dibuka
+    if (navigationHistory[navigationHistory.length - 1] !== 'dashboard') return;
+    const selectedPics = getSelectedCbValues('db-f-pic-dropdown'); const picSet = new Set(selectedPics);
     const isAllPic = (selectedPics.length === globalPicList.length) || (selectedPics.length === 0);
     const selectedReps = getSelectedCbValues('db-f-rep-dropdown');
     const isAllRep = (selectedReps.length === globalRepList.length) || (selectedReps.length === 0);
@@ -752,7 +752,7 @@
 
     window.__picFilterActive = !isAllPic;
     // PIC/Perusahaan penanggung jawab hanya relevan untuk Hazard
-    const dbFiltered = allData.filter(d => (isAllPic || selectedPics.includes(d.pic)) && repOk(d.deptPelapor) && dateOk(d.isoDate));
+    const dbFiltered = allData.filter(d => (isAllPic || picSet.has(d.pic)) && repOk(d.deptPelapor) && dateOk(d.isoDate));
     updateCharts(dbFiltered);
 
     const sapFiltered = (allSapData || []).filter(d => repOk(d.departemen) && dateOk(d.tanggal || d.isoDate));
@@ -760,7 +760,7 @@
 
     // Data untuk tren bulanan: mengabaikan filter bulan agar perkembangan antar bulan tetap terlihat
     const noMonthOk = (tgl) => { if (!tgl) return false; const dt = new Date(tgl); return parsedYear === 'All' || dt.getFullYear() === parsedYear; };
-    const hazTrend = allData.filter(d => (isAllPic || selectedPics.includes(d.pic)) && repOk(d.deptPelapor) && noMonthOk(d.isoDate));
+    const hazTrend = allData.filter(d => (isAllPic || picSet.has(d.pic)) && repOk(d.deptPelapor) && noMonthOk(d.isoDate));
     const sapTrend = (allSapData || []).filter(d => repOk(d.departemen) && noMonthOk(d.tanggal || d.isoDate));
     window.__isAllRep = isAllRep;
     renderAnalysis(sapFiltered, dbFiltered, sapTrend, hazTrend);
@@ -1266,6 +1266,10 @@
 
   function downloadFullDashboardResume() {
     toggleLoading(true); showToast("Menyiapkan file PowerPoint...", "warning");
+    loadScriptOnce(PPTX_URL).then(doDownloadFullDashboardResume).catch(err => { toggleLoading(false); showToast(err.message, 'error'); });
+  }
+  function doDownloadFullDashboardResume() {
+    toggleLoading(true); showToast("Menyiapkan file PowerPoint...", "warning");
     setTimeout(async () => {
       const cards = document.querySelectorAll('#page-dashboard .info-card');
       if (!cards || cards.length === 0) { toggleLoading(false); return showToast("Tidak ada data grafik untuk diunduh!", "error"); }
@@ -1312,7 +1316,23 @@
   
   function previewImage(i) { if (i.files && i.files[0]) { const f = i.files[0]; const r = new FileReader(); r.onload = e => { const imgObj = new Image(); imgObj.src = e.target.result; imgObj.onload = () => { const MAX_WIDTH = 800; let w = imgObj.width; let h = imgObj.height; if (w > MAX_WIDTH) { h = Math.round((h * MAX_WIDTH) / w); w = MAX_WIDTH; } const c = document.createElement('canvas'); c.width = w; c.height = h; const ctx = c.getContext('2d'); ctx.drawImage(imgObj, 0, 0, w, h); currentImageBase64 = c.toDataURL('image/jpeg', 0.7); const img = document.getElementById('preview-img'); img.src = currentImageBase64; img.style.display = 'block'; document.getElementById('cam-icon').style.display = 'none'; document.getElementById('cam-text').style.display = 'none'; }; }; r.readAsDataURL(f); } }
 
+  // Pustaka berat (Excel & PowerPoint) hanya dimuat saat tombol export ditekan, bukan saat halaman dibuka
+  const XLSX_URL = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
+  const PPTX_URL = 'https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js';
+  const __scriptLoads = {};
+  function loadScriptOnce(url) {
+    if (!__scriptLoads[url]) __scriptLoads[url] = new Promise((resolve, reject) => {
+      const sc = document.createElement('script'); sc.src = url; sc.onload = resolve;
+      sc.onerror = () => { delete __scriptLoads[url]; reject(new Error('Gagal memuat pustaka export. Periksa koneksi internet.')); };
+      document.head.appendChild(sc);
+    });
+    return __scriptLoads[url];
+  }
   function exportToExcel() {
+    toggleLoading(true);
+    loadScriptOnce(XLSX_URL).then(doExportToExcel).catch(err => { toggleLoading(false); showToast(err.message, 'error'); });
+  }
+  function doExportToExcel() {
     toggleLoading(true);
     if (!currentFilteredData || currentFilteredData.length === 0) { toggleLoading(false); return showToast("Tidak ada data untuk di-download!", "warning"); }
     let dataToExport = currentFilteredData.map((d, index) => ({ "No": index + 1, "ID": d.id, "Status": d.status, "Waktu Temuan": d.waktuTemuan, "Area Kerja": d.areaKerja, "Lokasi": d.lokasi, "Kategori": d.kategori, "Kriteria Risiko": normRisk(d.kriteriaRisiko), "Departemen/PIC": d.pic, "Nama Pelapor": d.namaPelapor || "-", "Departemen Pelapor": d.deptPelapor || "-", "Deskripsi Bahaya": d.bahaya, "Detail KTA": d.detailKTA || "-", "Detail TTA": d.detailTTA || "-", "Status Banding": d.bandingStatus, "Alasan Banding": d.bandingAlasan, "Eksekutor Perbaikan": d.closingBy || "-", "Tanggal Selesai": d.tanggalClosing !== "-" ? d.tanggalClosing : "-", "Foto Awal": d.foto || "-", "Foto Perbaikan": d.fotoClosing || "-" }));
