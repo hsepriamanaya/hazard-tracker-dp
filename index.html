@@ -349,6 +349,11 @@
         <div class="chart-container" style="min-height:350px;"><canvas id="ttaChart"></canvas></div>
       </div>
 
+      <div class="info-card c12" style="display:none;">
+        <h3 class="chart-title">Hazard per Pengawas Pelapor (Top 15)</h3>
+        <div class="chart-container"><canvas id="pelaporChart"></canvas></div>
+      </div>
+
     </div>
   </div>
 </div>
@@ -437,6 +442,8 @@
   }
 
   function cleanText(v) { return String(v == null ? '' : v).replace(/\s+/g, ' ').trim(); }
+  // Teks pelapor: "Nama (Departemen)"; bila salah satu kosong, tampilkan yang ada
+  function pelaporText(d) { const n = cleanText(d.namaPelapor), dp = cleanText(d.deptPelapor); if (n && dp) return n + ' (' + dp + ')'; return n || dp || '-'; }
 
   // Kriteria risiko: seragamkan huruf besar, kosong => BELUM DINILAI
   function normRisk(v) { const t = cleanText(v).toUpperCase(); return (t && t !== '-') ? t : 'BELUM DINILAI'; }
@@ -784,6 +791,7 @@
                   <div class="card-title">${escapeHTML(d.kategori)}</div>
                   <div style="margin-bottom: 10px;">${risikoBadge}</div>
                   <div class="card-sub"><i class="fa-solid fa-hard-hat"></i> PIC: ${escapeHTML(d.pic)}</div>
+                  <div class="card-sub"><i class="fa-solid fa-user-pen"></i> Pelapor: ${escapeHTML(pelaporText(d))}</div>
                   <div class="card-sub"><i class="fa-solid fa-location-dot"></i> ${escapeHTML(d.lokasi)}</div>
                   <div class="card-desc">${shortBahaya}</div>
                   <div style="margin-top:10px; font-size:0.7rem; color:#aaa;"><i class="fa-regular fa-clock"></i> ${escapeHTML(d.waktuTemuan)}</div>
@@ -849,7 +857,7 @@
       </div>
       <hr style="border:0; border-top:1px solid #eee; margin:15px 0;">
       
-      <div class="info-item"><div class="info-label">Departemen / PIC Kontraktor</div><div class="info-value" style="font-weight:600; color:var(--primary); display:flex; align-items:center; gap:10px; justify-content: space-between;"><span>${escapeHTML(selectedItem.pic)}</span>${isHseMode ? `<button class="btn-action" style="background:#f0f2f5; color:#333; padding:5px 12px; font-size:0.75rem; border:1px solid #ccc; border-radius:6px;" onclick="openModal('editPicModal')"><i class="fa-solid fa-building-circle-gear"></i> Ubah PIC</button>` : ''}</div></div><hr style="border:0; border-top:1px solid #eee; margin:15px 0;"><div class="info-item"><div class="info-label">Detail Lokasi Temuan</div><div class="info-value">${escapeHTML(selectedItem.lokasi)}</div></div><div class="info-item"><div class="info-label">Area Kerja (Zone)</div><div class="info-value">${escapeHTML(selectedItem.areaKerja)}</div></div><div class="info-item"><div class="info-label">Waktu Kejadian / Temuan</div><div class="info-value">${escapeHTML(selectedItem.waktuTemuan)}</div></div><div class="report-box"><div class="info-label" style="color:var(--danger)">Bahaya yang dilaporkan</div><div class="info-value" style="margin-top:5px;">${escapeHTML(selectedItem.bahaya)}</div></div></div>`;
+      <div class="info-item"><div class="info-label">Departemen / PIC Kontraktor</div><div class="info-value" style="font-weight:600; color:var(--primary); display:flex; align-items:center; gap:10px; justify-content: space-between;"><span>${escapeHTML(selectedItem.pic)}</span>${isHseMode ? `<button class="btn-action" style="background:#f0f2f5; color:#333; padding:5px 12px; font-size:0.75rem; border:1px solid #ccc; border-radius:6px;" onclick="openModal('editPicModal')"><i class="fa-solid fa-building-circle-gear"></i> Ubah PIC</button>` : ''}</div></div><hr style="border:0; border-top:1px solid #eee; margin:15px 0;"><div class="info-item"><div class="info-label">Pelapor</div><div class="info-value">${escapeHTML(selectedItem.namaPelapor) || '-'}${selectedItem.deptPelapor ? `<div style="font-size:0.8rem; color:#777;">Departemen: ${escapeHTML(selectedItem.deptPelapor)}</div>` : ''}</div></div><div class="info-item"><div class="info-label">Detail Lokasi Temuan</div><div class="info-value">${escapeHTML(selectedItem.lokasi)}</div></div><div class="info-item"><div class="info-label">Area Kerja (Zone)</div><div class="info-value">${escapeHTML(selectedItem.areaKerja)}</div></div><div class="info-item"><div class="info-label">Waktu Kejadian / Temuan</div><div class="info-value">${escapeHTML(selectedItem.waktuTemuan)}</div></div><div class="report-box"><div class="info-label" style="color:var(--danger)">Bahaya yang dilaporkan</div><div class="info-value" style="margin-top:5px;">${escapeHTML(selectedItem.bahaya)}</div></div></div>`;
     
     const actionArea = document.getElementById('action-area'); 
     const menungguApproval = selectedItem.status === 'Menunggu Approval';
@@ -1011,6 +1019,17 @@
     const kS = top(ktaC, 10); buildChart(charts, 'kta', 'ktaChart', 'bar', kS.map(e => e.label), kS.map(e => e.n), '#e83e8c');
     const tS = top(ttaC, 10); buildChart(charts, 'tta', 'ttaChart', 'bar', tS.map(e => e.label), tS.map(e => e.n), '#ff851b');
     syncHeights('areaChart', 'picChart'); syncHeights('ktaChart', 'ttaChart');
+
+    // Hazard per pengawas pelapor (HSE tidak dihitung sebagai pelapor); kartu tampil hanya jika nama pelapor tersedia
+    const pelCanvas = document.getElementById('pelaporChart'); const pelCard = pelCanvas ? pelCanvas.closest('.info-card') : null;
+    const adaNama = dataArr.some(d => cleanText(d.namaPelapor));
+    if (pelCard) pelCard.style.display = adaNama ? '' : 'none';
+    if (adaNama) {
+      const pelC = makeCounter();
+      dataArr.forEach(d => { const n = cleanText(d.namaPelapor); if (!n || isHsePelapor(d.deptPelapor)) return; const dp = cleanText(d.deptPelapor); pelC.add(dp ? n + ' (' + dp + ')' : n); });
+      const pl = pelC.entries().slice(0, 15);
+      buildChart(charts, 'pelapor', 'pelaporChart', 'bar', pl.map(e => e.label), pl.map(e => e.n), '#6f42c1');
+    }
 
     window.__hazardIntegrity = { total: total, katLain: countKat.LAIN, statusLain: countStatus.Lain, belumDinilai: (risikoC.entries().find(e => e.label === 'BELUM DINILAI') || { n: 0 }).n };
   }
@@ -1254,10 +1273,10 @@
       let slideCover = pptx.addSlide(); slideCover.background = { color: "003366" }; slideCover.addText("RESUME STATISTIK LAPORAN & KINERJA HSE", { x: 1.0, y: 2.2, w: '80%', h: 1.5, align: 'center', fontSize: 32, bold: true, color: "FFFFFF", fontFace: "Poppins" });
       let tglCetak = new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' }); slideCover.addText("Dicetak pada: " + tglCetak, { x: 1.0, y: 3.8, w: '80%', h: 0.5, align: 'center', fontSize: 16, color: "CCCCCC", fontFace: "Poppins" });
 
-      let promises = Array.from(cards).map((card) => {
+      let promises = Array.from(cards).filter(c => c.style.display !== 'none').map((card) => {
         return new Promise((resolve) => {
           let titleEl = card.querySelector('.chart-title'); let canvasEl = card.querySelector('canvas'); let titleText = titleEl ? titleEl.innerText.replace(/[↓]/g, '').trim() : 'Grafik Statistik';
-          let isBarChart = card.classList.contains('full-width-card') || (canvasEl && (canvasEl.id.includes('areaChart') || canvasEl.id.includes('picChart') || canvasEl.id.includes('ktaChart') || canvasEl.id.includes('ttaChart') || canvasEl.id.includes('sapDeptChart') || canvasEl.id.includes('picOpenChart') || canvasEl.id.includes('trendChart')));
+          let isBarChart = card.classList.contains('full-width-card') || (canvasEl && (canvasEl.id.includes('areaChart') || canvasEl.id.includes('picChart') || canvasEl.id.includes('ktaChart') || canvasEl.id.includes('ttaChart') || canvasEl.id.includes('sapDeptChart') || canvasEl.id.includes('picOpenChart') || canvasEl.id.includes('trendChart') || canvasEl.id.includes('pelaporChart')));
           let cWidth = 2400; let cHeight = isBarChart ? 1600 : 1300; let subCanvas = document.createElement('canvas'); subCanvas.width = cWidth; subCanvas.height = cHeight; let subCtx = subCanvas.getContext('2d');
           subCtx.fillStyle = '#ffffff'; subCtx.fillRect(0, 0, cWidth, cHeight);
           if (canvasEl) { const bx = isBarChart ? 120 : 350, by = isBarChart ? 60 : 100, bw = isBarChart ? 2160 : 1700, bh = isBarChart ? 1480 : 1100; const sc = Math.min(bw / canvasEl.width, bh / canvasEl.height); const dw = canvasEl.width * sc, dh = canvasEl.height * sc; subCtx.drawImage(canvasEl, bx + (bw - dw) / 2, by + (bh - dh) / 2, dw, dh); }
@@ -1296,7 +1315,7 @@
   function exportToExcel() {
     toggleLoading(true);
     if (!currentFilteredData || currentFilteredData.length === 0) { toggleLoading(false); return showToast("Tidak ada data untuk di-download!", "warning"); }
-    let dataToExport = currentFilteredData.map((d, index) => ({ "No": index + 1, "ID": d.id, "Status": d.status, "Waktu Temuan": d.waktuTemuan, "Area Kerja": d.areaKerja, "Lokasi": d.lokasi, "Kategori": d.kategori, "Kriteria Risiko": normRisk(d.kriteriaRisiko), "Departemen/PIC": d.pic, "Deskripsi Bahaya": d.bahaya, "Detail KTA": d.detailKTA || "-", "Detail TTA": d.detailTTA || "-", "Status Banding": d.bandingStatus, "Alasan Banding": d.bandingAlasan, "Eksekutor Perbaikan": d.closingBy || "-", "Tanggal Selesai": d.tanggalClosing !== "-" ? d.tanggalClosing : "-", "Foto Awal": d.foto || "-", "Foto Perbaikan": d.fotoClosing || "-" }));
+    let dataToExport = currentFilteredData.map((d, index) => ({ "No": index + 1, "ID": d.id, "Status": d.status, "Waktu Temuan": d.waktuTemuan, "Area Kerja": d.areaKerja, "Lokasi": d.lokasi, "Kategori": d.kategori, "Kriteria Risiko": normRisk(d.kriteriaRisiko), "Departemen/PIC": d.pic, "Nama Pelapor": d.namaPelapor || "-", "Departemen Pelapor": d.deptPelapor || "-", "Deskripsi Bahaya": d.bahaya, "Detail KTA": d.detailKTA || "-", "Detail TTA": d.detailTTA || "-", "Status Banding": d.bandingStatus, "Alasan Banding": d.bandingAlasan, "Eksekutor Perbaikan": d.closingBy || "-", "Tanggal Selesai": d.tanggalClosing !== "-" ? d.tanggalClosing : "-", "Foto Awal": d.foto || "-", "Foto Perbaikan": d.fotoClosing || "-" }));
     const worksheet = XLSX.utils.json_to_sheet(dataToExport); const workbook = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(workbook, worksheet, "Data");
     const dateStr = new Date().toISOString().slice(0,10).replace(/-/g, ""); const sPics = getSelectedCbValues('f-pic-dropdown'); const pName = (sPics.length === globalPicList.length || sPics.length === 0) ? 'Semua_PIC' : (sPics.length + '_PIC_Dipilih'); const fName = `Report_Hazard_${pName}_${dateStr}.xlsx`;
     const base64Data = XLSX.write(workbook, { bookType: 'xlsx', type: 'base64' });
