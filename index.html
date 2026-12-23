@@ -422,6 +422,56 @@
   const errImg = "data:image/svg+xml;charset=UTF-8,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%22400%22 height=%22300%22 viewBox=%220 0 400 300%22%3E%3Crect fill=%22%23222%22 width=%22400%22 height=%22300%22/%3E%3Ctext fill=%22%23fff%22 x=%2250%25%22 y=%2250%25%22 text-anchor=%22middle%22 font-family=%22sans-serif%22 font-size=%2216%22 dy=%22.3em%22%3EFOTO TIDAK TERSEDIA%3C/text%3E%3C/svg%3E";
 
   // ---------------------------------------------------------------------
+  // STRUKTUR DEPARTEMEN: nama baku, padanan nama lama, format "Departemen - Divisi"
+  // ---------------------------------------------------------------------
+  const DEPT_ALIAS = {
+    'HRGA': ['HRGA', ''], 'HRGASECURITY': ['HRGA', ''], 'HRGASEC': ['HRGA', ''],
+    'PLANTMAINTENANCE': ['Plant Maintenance & Logistic', ''], 'PLANTMAINTENANCELOGISTIC': ['Plant Maintenance & Logistic', ''],
+    'PLANTMAINTENANCELOGISTICS': ['Plant Maintenance & Logistic', ''], 'SUPPLYCHAINMANAGEMENT': ['Plant Maintenance & Logistic', ''],
+    'TECHNICALSERVICE': ['Technical Services', ''], 'TECHNICALSERVICES': ['Technical Services', ''],
+    'LANDACQUISITIONEXTERNALRELATIONCSR': ['External Relation & CSR', ''], 'EXTERNALRELATIONCSR': ['External Relation & CSR', ''],
+    'PRODUKSIQC': ['Produksi', 'QC']
+  };
+  const PIC_TREE_DEFAULT = [['HRGA', ['HR', 'GA', 'IT']], ['Plant Maintenance & Logistic', ['Mobile Plant', 'Fixed Plant', 'Electrical', 'Logistic']], ['Produksi', ['Produksi', 'QC']], ['HSE', ['Safety', 'Environment', 'Reklamasi']], ['Angkutan & Stasiun', []], ['Civil', []], ['External Relation & CSR', []], ['Finance, Accounting & Budgeting', []], ['Government Relations & Reporting', []], ['Technical Services', []]];
+  let picTree = PIC_TREE_DEFAULT;
+  try { const t = JSON.parse(localStorage.getItem('picTree') || 'null'); if (Array.isArray(t) && t.length) picTree = t; } catch (e) {}
+  function loadPicTree() {
+    callApi('getStrukturPic').then(res => { if (res && Array.isArray(res.data) && res.data.length) { picTree = res.data; try { localStorage.setItem('picTree', JSON.stringify(picTree)); } catch (e) {} } }).catch(() => {});
+  }
+  function dnKey(s) { return String(s == null ? '' : s).toUpperCase().replace(/[^A-Z0-9]/g, ''); }
+  function picParse(s) {
+    const t = String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); if (!t) return { induk: '', div: '' };
+    const i = t.indexOf(' - '); let induk = i > 0 ? t.slice(0, i).trim() : t, div = i > 0 ? t.slice(i + 3).trim() : '';
+    const a = DEPT_ALIAS[dnKey(induk)]; if (a) { induk = a[0]; if (!div) div = a[1]; }
+    return { induk: induk, div: div };
+  }
+  function kanonPelapor(s) {
+    const t = String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); if (!t) return t;
+    const a = DEPT_ALIAS[dnKey(t)]; if (!a) return t;
+    return (a[0] === 'Produksi' && a[1] === 'QC') ? 'Produksi (QC)' : a[0];
+  }
+  // Menyeragamkan data dari server: pic = departemen induk (untuk filter & grafik), picDiv = divisi, picFull = nilai asli
+  function normPicData(arr) {
+    (arr || []).forEach(d => {
+      if (d.__n) return; d.__n = 1;
+      d.picFull = d.pic; const q = picParse(d.pic);
+      if (q.induk) { d.pic = q.induk; d.picDiv = q.div; } else { d.picDiv = ''; }
+      if (d.deptPelapor) d.deptPelapor = kanonPelapor(d.deptPelapor);
+    });
+    return arr;
+  }
+  function normSapData(arr) { (arr || []).forEach(d => { if (d.departemen) d.departemen = kanonPelapor(d.departemen); }); return arr; }
+  function picLabel(d) { return d.pic + (d.picDiv ? ' - ' + d.picDiv : ''); }
+  // Pilihan PIC untuk Ubah PIC / banding: departemen internal (beserta divisi) lalu kontraktor dari data
+  function picSelectHtml(selected) {
+    const intern = []; picTree.forEach(x => { intern.push(x[0]); (x[1] || []).forEach(v => intern.push(x[0] + ' - ' + v)); });
+    const indukSet = new Set(picTree.map(x => x[0]));
+    const kont = globalPicList.filter(p => !indukSet.has(p));
+    const opt = v => `<option value="${escapeHTML(v)}"${v === selected ? ' selected' : ''}>${escapeHTML(v)}</option>`;
+    return `<optgroup label="Departemen internal">${intern.map(opt).join('')}</optgroup>` + (kont.length ? `<optgroup label="Kontraktor / lainnya">${kont.map(opt).join('')}</optgroup>` : '');
+  }
+
+  // ---------------------------------------------------------------------
   // NORMALISASI DATA (agar penghitungan statistik konsisten & relevan)
   // ---------------------------------------------------------------------
   const INVALID_DEPT_LABEL = 'Data Departemen Tidak Valid (Cek Sumber Data)';
@@ -583,17 +633,17 @@
   }
 
   window.addEventListener('popstate', () => { if (navigationHistory.length > 1) { let m = document.querySelectorAll('.modal[style*="display: block"]'); if (m.length > 0) m.forEach(x => x.style.display = "none"); else { navigationHistory.pop(); showPage(navigationHistory[navigationHistory.length - 1], false); } } });
-  window.onload = () => { history.replaceState({page: 'list'}, ''); fetchDataFirstLoad(); initZoomAndPanListeners(); };
+  window.onload = () => { history.replaceState({page: 'list'}, ''); loadPicTree(); fetchDataFirstLoad(); initZoomAndPanListeners(); };
 
   function fetchDataFirstLoad() {
     const cachedData = localStorage.getItem('hazardDataCache');
-    if (cachedData) { allData = JSON.parse(cachedData); initFilterOptions(); applyFilters(); applyDashboardFilters(); toggleLoading(false); document.getElementById('sync-indicator').style.display = 'block'; } else { toggleLoading(true); }
+    if (cachedData) { allData = normPicData(JSON.parse(cachedData)); initFilterOptions(); applyFilters(); applyDashboardFilters(); toggleLoading(false); document.getElementById('sync-indicator').style.display = 'block'; } else { toggleLoading(true); }
     
     callApi('getHazardData').then(res => { 
       localStorage.setItem('hazardDataCache', JSON.stringify(res.data)); 
-      allData = res.data; 
+      allData = normPicData(res.data); 
       initFilterOptions(); applyFilters(); applyDashboardFilters(); toggleLoading(false); document.getElementById('sync-indicator').style.display = 'none'; startSilentPolling(); 
-      callApi('getStatistikSemuaSAP').then(res2 => { allSapData = res2.data; initRepFilter(); applyDashboardFilters(); }); 
+      callApi('getStatistikSemuaSAP').then(res2 => { allSapData = normSapData(res2.data); initRepFilter(); applyDashboardFilters(); }); 
     }).catch(err => { toggleLoading(false); showToast("Gagal memuat data", "error"); });
   }
 
@@ -604,7 +654,7 @@
       callApi('getHazardData').then(res => { 
         const newStr = JSON.stringify(res.data); const oldStr = localStorage.getItem('hazardDataCache'); 
         if (newStr !== oldStr) { 
-          localStorage.setItem('hazardDataCache', newStr); allData = res.data; initFilterOptions(true); applyDashboardFilters(); 
+          localStorage.setItem('hazardDataCache', newStr); allData = normPicData(res.data); initFilterOptions(true); applyDashboardFilters(); 
           if (navigationHistory[navigationHistory.length - 1] === 'list') { let savedRenderCount = currentlyRendered; applyFilters(); while(currentlyRendered < savedRenderCount && currentlyRendered < currentFilteredData.length) { loadMoreData(); } } 
         } 
         setTimeout(() => { document.getElementById('sync-indicator').style.display = 'none'; }, 2000); 
@@ -615,7 +665,7 @@
   function manualSync() { 
     toggleLoading(true); 
     callApi('getHazardData').then(res => { 
-      localStorage.setItem('hazardDataCache', JSON.stringify(res.data)); allData = res.data; initFilterOptions(); applyDashboardFilters(); 
+      localStorage.setItem('hazardDataCache', JSON.stringify(res.data)); allData = normPicData(res.data); initFilterOptions(); applyDashboardFilters(); 
       if (navigationHistory[navigationHistory.length - 1] === 'list') { applyFilters(); } 
       toggleLoading(false); showToast("Data terbaru berhasil ditarik!", "success"); 
     }).catch(err => { toggleLoading(false); showToast("Gagal sinkronisasi: Server Sibuk", "error"); }); 
@@ -790,7 +840,7 @@
                 <div class="card-content">
                   <div class="card-title">${escapeHTML(d.kategori)}</div>
                   <div style="margin-bottom: 10px;">${risikoBadge}</div>
-                  <div class="card-sub"><i class="fa-solid fa-hard-hat"></i> PIC: ${escapeHTML(d.pic)}</div>
+                  <div class="card-sub"><i class="fa-solid fa-hard-hat"></i> PIC: ${escapeHTML(picLabel(d))}</div>
                   <div class="card-sub"><i class="fa-solid fa-user-pen"></i> Pelapor: ${escapeHTML(pelaporText(d))}</div>
                   <div class="card-sub"><i class="fa-solid fa-location-dot"></i> ${escapeHTML(d.lokasi)}</div>
                   <div class="card-desc">${shortBahaya}</div>
@@ -857,7 +907,7 @@
       </div>
       <hr style="border:0; border-top:1px solid #eee; margin:15px 0;">
       
-      <div class="info-item"><div class="info-label">Departemen / PIC Kontraktor</div><div class="info-value" style="font-weight:600; color:var(--primary); display:flex; align-items:center; gap:10px; justify-content: space-between;"><span>${escapeHTML(selectedItem.pic)}</span>${isHseMode ? `<button class="btn-action" style="background:#f0f2f5; color:#333; padding:5px 12px; font-size:0.75rem; border:1px solid #ccc; border-radius:6px;" onclick="openModal('editPicModal')"><i class="fa-solid fa-building-circle-gear"></i> Ubah PIC</button>` : ''}</div></div><hr style="border:0; border-top:1px solid #eee; margin:15px 0;"><div class="info-item"><div class="info-label">Pelapor</div><div class="info-value">${escapeHTML(selectedItem.namaPelapor) || '-'}${selectedItem.deptPelapor ? `<div style="font-size:0.8rem; color:#777;">Departemen: ${escapeHTML(selectedItem.deptPelapor)}</div>` : ''}</div></div><div class="info-item"><div class="info-label">Detail Lokasi Temuan</div><div class="info-value">${escapeHTML(selectedItem.lokasi)}</div></div><div class="info-item"><div class="info-label">Area Kerja (Zone)</div><div class="info-value">${escapeHTML(selectedItem.areaKerja)}</div></div><div class="info-item"><div class="info-label">Waktu Kejadian / Temuan</div><div class="info-value">${escapeHTML(selectedItem.waktuTemuan)}</div></div><div class="report-box"><div class="info-label" style="color:var(--danger)">Bahaya yang dilaporkan</div><div class="info-value" style="margin-top:5px;">${escapeHTML(selectedItem.bahaya)}</div></div></div>`;
+      <div class="info-item"><div class="info-label">Departemen / PIC Kontraktor</div><div class="info-value" style="font-weight:600; color:var(--primary); display:flex; align-items:center; gap:10px; justify-content: space-between;"><span>${escapeHTML(picLabel(selectedItem))}</span>${isHseMode ? `<button class="btn-action" style="background:#f0f2f5; color:#333; padding:5px 12px; font-size:0.75rem; border:1px solid #ccc; border-radius:6px;" onclick="openModal('editPicModal')"><i class="fa-solid fa-building-circle-gear"></i> Ubah PIC</button>` : ''}</div></div><hr style="border:0; border-top:1px solid #eee; margin:15px 0;"><div class="info-item"><div class="info-label">Pelapor</div><div class="info-value">${escapeHTML(selectedItem.namaPelapor) || '-'}${selectedItem.deptPelapor ? `<div style="font-size:0.8rem; color:#777;">Departemen: ${escapeHTML(selectedItem.deptPelapor)}</div>` : ''}</div></div><div class="info-item"><div class="info-label">Detail Lokasi Temuan</div><div class="info-value">${escapeHTML(selectedItem.lokasi)}</div></div><div class="info-item"><div class="info-label">Area Kerja (Zone)</div><div class="info-value">${escapeHTML(selectedItem.areaKerja)}</div></div><div class="info-item"><div class="info-label">Waktu Kejadian / Temuan</div><div class="info-value">${escapeHTML(selectedItem.waktuTemuan)}</div></div><div class="report-box"><div class="info-label" style="color:var(--danger)">Bahaya yang dilaporkan</div><div class="info-value" style="margin-top:5px;">${escapeHTML(selectedItem.bahaya)}</div></div></div>`;
     
     const actionArea = document.getElementById('action-area'); 
     const menungguApproval = selectedItem.status === 'Menunggu Approval';
@@ -884,10 +934,8 @@
       document.getElementById('zoomed-img').src = srcImg; modalScale = 1; posX = 0; posY = 0; updateModalTransform(); 
     } else if (id === 'editPicModal') { 
       const e = document.getElementById('edit-pic-select'); 
-      let picOpts = '';
-      globalPicList.forEach(pic => { picOpts += `<option value="${escapeHTML(pic)}">${escapeHTML(pic)}</option>`; }); 
-      e.innerHTML = picOpts;
-      e.value = globalPicList.includes(selectedItem.pic) ? selectedItem.pic : globalPicList[0]; 
+      e.innerHTML = picSelectHtml(picLabel(selectedItem));
+      if (e.value !== picLabel(selectedItem)) e.value = e.querySelector(`option[value="${picLabel(selectedItem).replace(/"/g, '&quot;')}"]`) ? picLabel(selectedItem) : selectedItem.pic; 
     } else if (id === 'bandingModal') { 
       const typeSel = document.getElementById('banding-type');
       typeSel.innerHTML = `
@@ -902,9 +950,7 @@
       document.getElementById('banding-reason').value = ""; 
       toggleBandingType(); 
       const t = document.getElementById('banding-target-pic'); 
-      let bHtml = '';
-      globalPicList.forEach(pic => { bHtml += `<option value="${escapeHTML(pic)}">${escapeHTML(pic)}</option>`; }); 
-      t.innerHTML = bHtml;
+      t.innerHTML = picSelectHtml('');
     } 
     document.getElementById(id).style.display = "block"; 
   }
@@ -955,7 +1001,7 @@
   function forceServerFetch(msg) {
     const sStatus = document.getElementById('f-status').value; const sPics = getSelectedCbValues('f-pic-dropdown'); const sMonth = document.getElementById('f-month').value; const sYear = document.getElementById('f-year').value;
     callApi('getHazardData').then(res => { 
-      localStorage.setItem('hazardDataCache', JSON.stringify(res.data)); allData = res.data; initFilterOptions(); document.getElementById('f-status').value = sStatus; if (sPics.length > 0 && sPics.length < globalPicList.length) { document.getElementById('f-pic-all').checked = false; document.querySelectorAll('#f-pic-dropdown input[type="checkbox"]:not([id$="-all"])').forEach(cb => { cb.checked = sPics.includes(cb.value); }); updateCbText('f-pic-dropdown', globalPicList.length, 'f-pic-text'); } document.getElementById('f-month').value = sMonth; if ([...document.getElementById('f-year').options].some(o => o.value === sYear)) document.getElementById('f-year').value = sYear; toggleLoading(false); showToast(msg, "success"); navigationHistory = ['list']; history.replaceState({page: 'list'}, ''); showPage('list'); applyFilters(); applyDashboardFilters();
+      localStorage.setItem('hazardDataCache', JSON.stringify(res.data)); allData = normPicData(res.data); initFilterOptions(); document.getElementById('f-status').value = sStatus; if (sPics.length > 0 && sPics.length < globalPicList.length) { document.getElementById('f-pic-all').checked = false; document.querySelectorAll('#f-pic-dropdown input[type="checkbox"]:not([id$="-all"])').forEach(cb => { cb.checked = sPics.includes(cb.value); }); updateCbText('f-pic-dropdown', globalPicList.length, 'f-pic-text'); } document.getElementById('f-month').value = sMonth; if ([...document.getElementById('f-year').options].some(o => o.value === sYear)) document.getElementById('f-year').value = sYear; toggleLoading(false); showToast(msg, "success"); navigationHistory = ['list']; history.replaceState({page: 'list'}, ''); showPage('list'); applyFilters(); applyDashboardFilters();
     }).catch(e => { toggleLoading(false); showToast(e.message, "error"); });
   }
 
@@ -1335,7 +1381,7 @@
   function doExportToExcel() {
     toggleLoading(true);
     if (!currentFilteredData || currentFilteredData.length === 0) { toggleLoading(false); return showToast("Tidak ada data untuk di-download!", "warning"); }
-    let dataToExport = currentFilteredData.map((d, index) => ({ "No": index + 1, "ID": d.id, "Status": d.status, "Waktu Temuan": d.waktuTemuan, "Area Kerja": d.areaKerja, "Lokasi": d.lokasi, "Kategori": d.kategori, "Kriteria Risiko": normRisk(d.kriteriaRisiko), "Departemen/PIC": d.pic, "Nama Pelapor": d.namaPelapor || "-", "Departemen Pelapor": d.deptPelapor || "-", "Deskripsi Bahaya": d.bahaya, "Detail KTA": d.detailKTA || "-", "Detail TTA": d.detailTTA || "-", "Status Banding": d.bandingStatus, "Alasan Banding": d.bandingAlasan, "Eksekutor Perbaikan": d.closingBy || "-", "Tanggal Selesai": d.tanggalClosing !== "-" ? d.tanggalClosing : "-", "Foto Awal": d.foto || "-", "Foto Perbaikan": d.fotoClosing || "-" }));
+    let dataToExport = currentFilteredData.map((d, index) => ({ "No": index + 1, "ID": d.id, "Status": d.status, "Waktu Temuan": d.waktuTemuan, "Area Kerja": d.areaKerja, "Lokasi": d.lokasi, "Kategori": d.kategori, "Kriteria Risiko": normRisk(d.kriteriaRisiko), "Departemen/PIC": picLabel(d), "Nama Pelapor": d.namaPelapor || "-", "Departemen Pelapor": d.deptPelapor || "-", "Deskripsi Bahaya": d.bahaya, "Detail KTA": d.detailKTA || "-", "Detail TTA": d.detailTTA || "-", "Status Banding": d.bandingStatus, "Alasan Banding": d.bandingAlasan, "Eksekutor Perbaikan": d.closingBy || "-", "Tanggal Selesai": d.tanggalClosing !== "-" ? d.tanggalClosing : "-", "Foto Awal": d.foto || "-", "Foto Perbaikan": d.fotoClosing || "-" }));
     const worksheet = XLSX.utils.json_to_sheet(dataToExport); const workbook = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(workbook, worksheet, "Data");
     const dateStr = new Date().toISOString().slice(0,10).replace(/-/g, ""); const sPics = getSelectedCbValues('f-pic-dropdown'); const pName = (sPics.length === globalPicList.length || sPics.length === 0) ? 'Semua_PIC' : (sPics.length + '_PIC_Dipilih'); const fName = `Report_Hazard_${pName}_${dateStr}.xlsx`;
     const base64Data = XLSX.write(workbook, { bookType: 'xlsx', type: 'base64' });
