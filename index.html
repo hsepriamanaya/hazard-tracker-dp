@@ -307,6 +307,18 @@
       </div>
     </div>
     
+    <div id="cl-sec-title" class="filter-title" style="color:#0f766e; font-weight:bold; margin-bottom: 12px; font-size: 1rem; display:none;">
+      <i class="fa-solid fa-clipboard-check"></i> Rincian Inspeksi (Checklist Online)
+    </div>
+    <div class="dashboard-grid" id="cl-sec" style="margin-bottom: 25px; border-bottom: 2px dashed #ddd; padding-bottom: 25px; display:none;">
+      <div class="info-card c4"><h3 class="chart-title">Hasil Penilaian Butir Checklist</h3><div class="chart-container"><canvas id="clKondisiChart"></canvas></div></div>
+      <div class="info-card c4"><h3 class="chart-title">Kode Bahaya Butir Tidak Sesuai</h3><div class="chart-container"><canvas id="clKodeChart"></canvas></div></div>
+      <div class="info-card c4"><h3 class="chart-title">Ketidaksesuaian per Area Kerja (%)</h3><div class="chart-container"><canvas id="clAreaChart"></canvas></div></div>
+      <div class="info-card c6"><h3 class="chart-title">Top 10 Butir Paling Sering Rusak / Tidak Ada</h3><div class="chart-container" style="min-height:350px;"><canvas id="clButirChart"></canvas></div></div>
+      <div class="info-card c6"><h3 class="chart-title">Ketidaksesuaian per Departemen Pelapor (%)</h3><div class="chart-container" style="min-height:350px;"><canvas id="clDeptChart"></canvas></div></div>
+      <div class="info-card c12"><h3 class="chart-title">Tren Bulanan Butir Tidak Sesuai</h3><div class="chart-container" style="height:340px;"><canvas id="clTrenChart"></canvas></div></div>
+    </div>
+
     <div class="filter-title" style="color:var(--danger); font-weight:bold; margin-bottom: 12px; font-size: 1rem;">
       <i class="fa-solid fa-triangle-exclamation"></i> Rincian Hazard Report
     </div>
@@ -417,7 +429,7 @@
   let startX = 0, startY = 0; let initialPinchDist = 0;
   
   Chart.register(ChartDataLabels); let charts = {}; let sapCharts = {};
-  let allSapData = []; 
+  let allSapData = []; let allClData = { rows: [], insp: [] };
   
   const errImg = "data:image/svg+xml;charset=UTF-8,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%22400%22 height=%22300%22 viewBox=%220 0 400 300%22%3E%3Crect fill=%22%23222%22 width=%22400%22 height=%22300%22/%3E%3Ctext fill=%22%23fff%22 x=%2250%25%22 y=%2250%25%22 text-anchor=%22middle%22 font-family=%22sans-serif%22 font-size=%2216%22 dy=%22.3em%22%3EFOTO TIDAK TERSEDIA%3C/text%3E%3C/svg%3E";
 
@@ -460,6 +472,7 @@
     });
     return arr;
   }
+  function normCl(o) { const r = { rows: (o && o.rows) || [], insp: (o && o.insp) || [] }; r.rows.forEach(d => { d.d = kanonPelapor(d.d); }); r.insp.forEach(d => { d.d = kanonPelapor(d.d); }); return r; }
   function normSapData(arr) { (arr || []).forEach(d => { if (d.departemen) d.departemen = kanonPelapor(d.departemen); }); return arr; }
   function picLabel(d) { return d.pic + (d.picDiv ? ' - ' + d.picDiv : ''); }
   // Pilihan PIC untuk Ubah PIC / banding: departemen internal (beserta divisi) lalu kontraktor dari data
@@ -644,6 +657,7 @@
       allData = normPicData(res.data); 
       initFilterOptions(); applyFilters(); applyDashboardFilters(); toggleLoading(false); document.getElementById('sync-indicator').style.display = 'none'; startSilentPolling(); 
       callApi('getStatistikSemuaSAP').then(res2 => { allSapData = normSapData(res2.data); initRepFilter(); applyDashboardFilters(); }); 
+      callApi('getStatistikChecklist').then(res3 => { allClData = normCl(res3 && res3.data); applyDashboardFilters(); }).catch(() => {});
     }).catch(err => { toggleLoading(false); showToast("Gagal memuat data", "error"); });
   }
 
@@ -807,6 +821,12 @@
 
     const sapFiltered = (allSapData || []).filter(d => repOk(d.departemen) && dateOk(d.tanggal || d.isoDate));
     updateSapCharts(sapFiltered, dbFiltered);
+
+    // Checklist inspeksi online: ikut filter departemen pelapor, bulan, dan tahun
+    window.__isAllRep = isAllRep;
+    const clOk = (d) => repOk(d.d) && dateOk(d.b + '-15');
+    const clTrOk = (d) => repOk(d.d) && (parsedYear === 'All' || d.b.slice(0, 4) === String(parsedYear));
+    renderChecklist((allClData.rows || []).filter(clOk), (allClData.insp || []).filter(clOk), (allClData.rows || []).filter(clTrOk), dbFiltered);
 
     // Data untuk tren bulanan: mengabaikan filter bulan agar perkembangan antar bulan tetap terlihat
     const noMonthOk = (tgl) => { if (!tgl) return false; const dt = new Date(tgl); return parsedYear === 'All' || dt.getFullYear() === parsedYear; };
@@ -1127,7 +1147,7 @@
   // Dibuat otomatis dari data yang sedang difilter. Angka di TARGET adalah ACUAN UMUM;
   // sesuaikan dengan target resmi HSE perusahaan.
   // ---------------------------------------------------------------------
-  const TARGET = { closingRatePct: 80, agingHari: 30, agingKritisHari: 90, closingHari: 14, minTtaPct: 10, dominasiPct: 50, areaDominanPct: 25, turunPct: 20 };
+  const TARGET = { kepatuhanPct: 90, closingRatePct: 80, agingHari: 30, agingKritisHari: 90, closingHari: 14, minTtaPct: 10, dominasiPct: 50, areaDominanPct: 25, turunPct: 20 };
   const BULAN_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
   const monthKey = (dt) => dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0');
   const pct = (a, b) => b > 0 ? Math.round(a / b * 1000) / 10 : 0;
@@ -1145,6 +1165,77 @@
         scales: { y: { beginAtZero: true, ticks: { precision: 0 } } } }
     });
   }
+
+  // ---------------------------------------------------------------------
+  // CHECKLIST INSPEKSI ONLINE: grafik + bahan analisis (window.__clAna dipakai renderAnalysis)
+  // ---------------------------------------------------------------------
+  function renderChecklist(rows, insp, trendRows, hazArr) {
+    const has = (allClData.rows || []).length > 0;
+    ['cl-sec-title', 'cl-sec'].forEach(id => { const e = document.getElementById(id); if (e) e.style.display = has ? '' : 'none'; });
+    if (!has) { window.__clAna = null; return; }
+    const sum = (arr, f) => arr.reduce((a, d) => a + (f(d) ? d.n : 0), 0);
+    const baik = sum(rows, d => d.s === 'Baik'), rusak = sum(rows, d => d.s === 'Rusak/Kurang'), tidak = sum(rows, d => d.s === 'Tidak ada'), na = sum(rows, d => d.s === 'N/A');
+    const periksa = baik + rusak + tidak, tdkSesuai = rusak + tidak, nInsp = insp.reduce((a, d) => a + d.n, 0);
+    const pSesuai = periksa ? Math.round(baik / periksa * 1000) / 10 : 0;
+    buildChart(sapCharts, 'clKondisi', 'clKondisiChart', 'doughnut', ['Baik', 'Rusak/Kurang', 'Tidak ada', 'N/A'], [baik, rusak, tidak, na], ['#28a745', '#ff851b', '#dc3545', '#94a3b8']);
+
+    const kodeN = { AA: 0, A: 0, B: 0, C: 0, '-': 0 };
+    rows.forEach(d => { if (d.s === 'Rusak/Kurang' || d.s === 'Tidak ada') kodeN[kodeN[d.k] !== undefined ? d.k : '-'] += d.n; });
+    buildChart(sapCharts, 'clKode', 'clKodeChart', 'doughnut', ['AA (kritikal)', 'A (tinggi)', 'B (sedang)', 'C (rendah)', 'Tanpa kode'], [kodeN.AA, kodeN.A, kodeN.B, kodeN.C, kodeN['-']], ['#7f1d1d', '#dc3545', '#ff851b', '#ffc107', '#94a3b8']);
+
+    const grp = (keyF) => { const m = new Map(); rows.forEach(d => { if (d.s === 'N/A') return; const k = keyF(d); if (!k) return; const e = m.get(k) || { k: k, p: 0, t: 0 }; e.p += d.n; if (d.s !== 'Baik') e.t += d.n; m.set(k, e); }); return Array.from(m.values()).filter(e => e.p > 0).map(e => Object.assign(e, { pc: Math.round(e.t / e.p * 1000) / 10 })).sort((a, b) => b.pc - a.pc || b.t - a.t); };
+    const colPct = (v) => v >= 20 ? '#dc3545' : (v >= 10 ? '#ff851b' : '#28a745');
+    const byArea = grp(d => cleanText(d.a)), aTop = byArea.slice(0, 10);
+    buildChart(sapCharts, 'clArea', 'clAreaChart', 'bar', aTop.map(e => `${e.k} (${e.t}/${e.p}) ${e.pc}%`), aTop.map(e => e.pc), aTop.map(e => colPct(e.pc)));
+    const byDept = grp(d => { const n = cleanText(d.d); return (n && isValidDept(n) && !isHsePelapor(n)) ? n : ''; }), dTop = byDept.slice(0, 10);
+    buildChart(sapCharts, 'clDept', 'clDeptChart', 'bar', dTop.map(e => `${e.k} (${e.t}/${e.p}) ${e.pc}%`), dTop.map(e => e.pc), dTop.map(e => colPct(e.pc)));
+    syncHeights('clButirChart', 'clDeptChart');
+
+    const butirC = makeCounter();
+    rows.forEach(d => { if ((d.s === 'Rusak/Kurang' || d.s === 'Tidak ada') && d.h) for (let i = 0; i < d.n; i++) butirC.add(d.h + ' (' + d.f + ')'); });
+    const bTop = topN(butirC, 10);
+    buildChart(sapCharts, 'clButir', 'clButirChart', 'bar', bTop.map(e => e.label), bTop.map(e => e.n), '#dc3545');
+    syncHeights('clButirChart', 'clDeptChart');
+
+    // Tren bulanan (mengabaikan filter bulan)
+    const now = new Date(), yearSel = document.getElementById('db-f-year').value; let keys = [];
+    if (yearSel !== 'All') { for (let m = 0; m < 12; m++) keys.push(yearSel + '-' + String(m + 1).padStart(2, '0')); }
+    else { for (let k = 11; k >= 0; k--) keys.push(monthKey(new Date(now.getFullYear(), now.getMonth() - k, 1))); }
+    const idx = {}; keys.forEach((k, i) => idx[k] = i);
+    const sR = Array(keys.length).fill(0), sT = Array(keys.length).fill(0), sP = Array(keys.length).fill(0);
+    trendRows.forEach(d => { const i = idx[d.b]; if (i === undefined) return; if (d.s === 'Rusak/Kurang') sR[i] += d.n; if (d.s === 'Tidak ada') sT[i] += d.n; if (d.s !== 'N/A') sP[i] += d.n; });
+    buildLineChart('clTren', 'clTrenChart', keys.map(k => { const q = k.split('-'); return BULAN_SHORT[parseInt(q[1]) - 1] + ' ' + q[0].slice(2); }), [
+      { label: 'Rusak/Kurang', data: sR, borderColor: '#ff851b', backgroundColor: '#ff851b', tension: 0.3, pointRadius: 3, borderWidth: 2 },
+      { label: 'Tidak ada', data: sT, borderColor: '#dc3545', backgroundColor: '#dc3545', tension: 0.3, pointRadius: 3, borderWidth: 2 }]);
+
+    // ---- bahan analisis ----
+    const items = [];
+    const tiles = [['Inspeksi ber-checklist', nInsp], ['Butir diperiksa', periksa], ['Tingkat kesesuaian', pSesuai + '%'], ['Butir kode AA/A', kodeN.AA + kodeN.A]];
+    if (periksa === 0) { items.push({ lv: 'info', t: 'Belum ada data checklist online pada periode/filter ini.', s: 'Data muncul setelah pengawas mengirim inspeksi dengan checklist online.' }); window.__clAna = { tiles: tiles, items: items }; return; }
+    const lvK = pSesuai >= TARGET.kepatuhanPct ? 'ok' : (pSesuai >= TARGET.kepatuhanPct - 15 ? 'med' : 'high');
+    items.push({ lv: lvK, t: `Tingkat kesesuaian ${pSesuai}% (${baik} baik dari ${periksa} butir diperiksa pada ${nInsp} inspeksi); acuan ${TARGET.kepatuhanPct}%.`, s: lvK === 'ok' ? '' : 'Fokuskan tindak lanjut pada area dan butir yang paling sering tidak sesuai (lihat grafik di atas).' });
+    if (kodeN.AA > 0) items.push({ lv: 'high', t: `${kodeN.AA} butir berkode AA (kritikal) dan ${kodeN.A} butir berkode A pada periode ini.`, s: 'Pastikan butir AA dihentikan dan diperbaiki segera, butir A selesai dalam 12 jam, dan semuanya tercatat sebagai temuan dengan PIC.' });
+    else if (kodeN.A > 0) items.push({ lv: 'med', t: `${kodeN.A} butir berkode A (tinggi) pada periode ini.`, s: 'Pastikan perbaikan selesai dalam 12 jam dan tercatat sebagai temuan dengan PIC.' });
+    const aSig = byArea.filter(e => e.p >= 20);
+    if (aSig.length && aSig[0].pc >= 100 - TARGET.kepatuhanPct) {
+      const a0 = aSig[0], hzA = (hazArr || []).filter(d => cleanText(d.areaKerja).toUpperCase() === a0.k).length;
+      items.push({ lv: 'med', t: `Area ${a0.k} paling banyak tidak sesuai: ${a0.pc}% (${a0.t} dari ${a0.p} butir). Hazard report area ini pada periode yang sama: ${hzA}.`,
+        s: hzA * 3 < a0.t ? 'Banyak ketidaksesuaian terdeteksi lewat checklist yang belum dilaporkan sebagai hazard report; dorong pelaporan hazard untuk butir yang rusak.' : 'Jadwalkan inspeksi ulang dan tinjau penyebab tetap di area ini.' });
+    }
+    const bT = bTop.filter(e => e.n >= 3);
+    if (bT.length) items.push({ lv: 'info', t: `Butir paling sering tidak sesuai: ${joinTop(bT.slice(0, 3))}.`, s: 'Karena berulang, cari perbaikan sistemik (standar, perawatan, anggaran), bukan hanya perbaikan di lokasi.' });
+    const dSig = byDept.filter(e => e.p >= 20);
+    if (isAllRepGlobal() && dSig.length > 1 && dSig[0].pc >= 100 - TARGET.kepatuhanPct) items.push({ lv: 'info', t: `Departemen pelapor dengan ketidaksesuaian tertinggi: ${dSig[0].k} (${dSig[0].pc}%).`, s: 'Bahas hasil ini pada rapat departemen terkait; periksa apakah area yang diinspeksi memang lebih berisiko.' });
+    const nowKey = monthKey(now), val = keys.map((k, i) => i).filter(i => keys[i] < nowKey && sP[i] > 0);
+    if (val.length >= 2) {
+      const l = val[val.length - 1], p0 = val[val.length - 2], rl = (sR[l] + sT[l]) / sP[l] * 100, rp = (sR[p0] + sT[p0]) / sP[p0] * 100, dl = Math.round((rl - rp) * 10) / 10;
+      const lb = (i) => BULAN_SHORT[parseInt(keys[i].split('-')[1]) - 1] + ' ' + keys[i].slice(2, 4);
+      if (dl >= 5) items.push({ lv: 'med', t: `Ketidaksesuaian naik ${dl} poin: ${Math.round(rl * 10) / 10}% pada ${lb(l)} vs ${Math.round(rp * 10) / 10}% pada ${lb(p0)}.`, s: 'Telusuri area dan butir yang memburuk, lalu lakukan inspeksi ulang.' });
+      else if (dl <= -5) items.push({ lv: 'ok', t: `Ketidaksesuaian turun ${Math.abs(dl)} poin: ${Math.round(rl * 10) / 10}% pada ${lb(l)} vs ${Math.round(rp * 10) / 10}% pada ${lb(p0)}.`, s: '' });
+    }
+    window.__clAna = { tiles: tiles, items: items };
+  }
+  const isAllRepGlobal = () => window.__isAllRep !== false;
 
   function renderAnalysis(sapArr, hazArr, sapTrend, hazTrend) {
     const el = document.getElementById('db-analysis'); if (!el) return;
@@ -1278,7 +1369,7 @@
       items.map(it => `<div class="ana-item lv-${it.lv}"><b>${escapeHTML(it.t)}</b>${it.s ? `<span class="ana-saran"><i class="fa-solid fa-lightbulb"></i> ${escapeHTML(it.s)}</span>` : ''}</div>`).join('') + `</div>`;
 
     const prio = [];
-    [['Hazard', hz], ['Inspeksi', insp.items], ['Observasi', obs.items], ['Safety Talk', st.items]].forEach(g => g[1].filter(it => it.lv === 'high').forEach(it => prio.push(`<li><b>${escapeHTML(g[0])}:</b> ${escapeHTML(it.t)}</li>`)));
+    [['Hazard', hz], ['Inspeksi', insp.items], ['Checklist Inspeksi', (window.__clAna ? window.__clAna.items : [])], ['Observasi', obs.items], ['Safety Talk', st.items]].forEach(g => g[1].filter(it => it.lv === 'high').forEach(it => prio.push(`<li><b>${escapeHTML(g[0])}:</b> ${escapeHTML(it.t)}</li>`)));
     const prioHtml = prio.length
       ? `<div class="ana-prio"><b><i class="fa-solid fa-flag"></i> Prioritas tindakan</b><ul>${prio.slice(0, 6).join('')}</ul></div>`
       : `<div class="ana-prio ok"><b><i class="fa-solid fa-circle-check"></i> Tidak ada temuan prioritas tinggi pada filter ini.</b></div>`;
@@ -1286,6 +1377,7 @@
     el.innerHTML = prioHtml + `<div class="ana-grid">` +
       card('Hazard Report', 'fa-triangle-exclamation', '#dc3545', hzTiles, hz) +
       card('Inspeksi', 'fa-magnifying-glass-chart', '#00a8cc', insp.tiles, insp.items) +
+      (window.__clAna ? card('Checklist Inspeksi Online', 'fa-clipboard-check', '#0f766e', window.__clAna.tiles, window.__clAna.items) : '') +
       card('Observasi', 'fa-eye', '#6f42c1', obs.tiles, obs.items) +
       card('Safety Talk', 'fa-comments', '#28a745', st.tiles, st.items) + `</div>` +
       `<div style="font-size:0.7rem; color:#888; margin:-10px 0 20px;">Rekomendasi dibuat otomatis dari data yang sedang difilter. Ambang acuan (closing rate ${TARGET.closingRatePct}%, aging ${TARGET.agingHari}/${TARGET.agingKritisHari} hari, closing ${TARGET.closingHari} hari, dll.) dapat diubah pada konstanta TARGET dan sebaiknya disesuaikan dengan target resmi HSE.</div>`;
@@ -1323,7 +1415,7 @@
       let slideCover = pptx.addSlide(); slideCover.background = { color: "003366" }; slideCover.addText("RESUME STATISTIK LAPORAN & KINERJA HSE", { x: 1.0, y: 2.2, w: '80%', h: 1.5, align: 'center', fontSize: 32, bold: true, color: "FFFFFF", fontFace: "Poppins" });
       let tglCetak = new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' }); slideCover.addText("Dicetak pada: " + tglCetak, { x: 1.0, y: 3.8, w: '80%', h: 0.5, align: 'center', fontSize: 16, color: "CCCCCC", fontFace: "Poppins" });
 
-      let promises = Array.from(cards).filter(c => c.style.display !== 'none').map((card) => {
+      let promises = Array.from(cards).filter(c => c.style.display !== 'none' && c.offsetParent !== null).map((card) => {
         return new Promise((resolve) => {
           let titleEl = card.querySelector('.chart-title'); let canvasEl = card.querySelector('canvas'); let titleText = titleEl ? titleEl.innerText.replace(/[↓]/g, '').trim() : 'Grafik Statistik';
           let isBarChart = card.classList.contains('full-width-card') || (canvasEl && (canvasEl.id.includes('areaChart') || canvasEl.id.includes('picChart') || canvasEl.id.includes('ktaChart') || canvasEl.id.includes('ttaChart') || canvasEl.id.includes('sapDeptChart') || canvasEl.id.includes('picOpenChart') || canvasEl.id.includes('trendChart') || canvasEl.id.includes('pelaporChart')));
